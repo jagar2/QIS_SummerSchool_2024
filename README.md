@@ -7,3 +7,25 @@ TA intro slides are [here:](https://docs.google.com/presentation/d/1Si4PKYfh1Hx7
 We will be using the resonator and qubit emulator functionality of the QICK (for more detail see slides and repo [here](https://github.com/openquantumhardware/QCE2023_public)). 
 ![Screenshot from 2024-07-15 19-16-44](https://github.com/user-attachments/assets/76f4692a-263b-483b-bee4-9bad367e2239)
 
+## Dataerai data notebooks
+
+All student and solution notebooks capture their code-cell executions, QICK
+configurations, acquired data, analysis values, figures, and terminal run
+summary as Dataerai records with continuous provenance. Install and sign in
+before starting Jupyter:
+
+```bash
+python -m pip install -r requirements-dataerai.txt
+dataerai auth login                 # browser flow
+# dataerai auth login --device      # remote/headless flow
+dataerai auth status
+```
+
+The setup cell in each notebook verifies the login and resolves a valid UUID
+owner before experiment code runs. With the pinned beta SDK it creates or
+reuses one personal QIS tutorial project; it never substitutes an email for an
+owner UUID. The requirements pin the provenance-capable Dataerai beta CLI/SDK;
+the stable 0.1 SDK does not yet provide relationship creation.
+See [DATAERAI.md](DATAERAI.md) for project/collection settings, the metadata and
+relationship model, local spool behavior, and how to follow a run in the
+Dataerai interface.

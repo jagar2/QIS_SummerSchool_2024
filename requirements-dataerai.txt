@@ -1,0 +1,4 @@
+# Provenance-capable builds; the stable 0.1 SDK lacks create_relationship().
+# Install alongside the QICK/Jupyter environment used by the summer-school labs.
+dataerai-cli-beta==0.1.9
+dataerai-sdk==0.2.0b7
