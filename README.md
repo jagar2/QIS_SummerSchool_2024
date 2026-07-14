@@ -7,6 +7,14 @@ TA intro slides are [here:](https://docs.google.com/presentation/d/1Si4PKYfh1Hx7
 We will be using the resonator and qubit emulator functionality of the QICK (for more detail see slides and repo [here](https://github.com/openquantumhardware/QCE2023_public)). 
 ![Screenshot from 2024-07-15 19-16-44](https://github.com/user-attachments/assets/76f4692a-263b-483b-bee4-9bad367e2239)
 
+## Run without an RFSoC board
+
+The [`4x2/simulation`](4x2/simulation/README.md) tutorial set reproduces the
+experiment-facing behavior of the three main labs on an ordinary computer. It
+includes deterministic, physics-informed models for qubit control, resonator
+spectroscopy, and single-shot qubit readout, with optional Dataerai provenance.
+These notebooks do not require `pynq` or FPGA hardware.
+
 ## Dataerai data notebooks
 
 All student and solution notebooks capture their code-cell executions, QICK
