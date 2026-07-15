@@ -35,43 +35,112 @@ class _FixedDateTime:
 
 
 class SimulationNotebookRuntimeTests(unittest.TestCase):
-    def test_create_run_project_names_dated_root_collection(self) -> None:
-        project = SimpleNamespace(
-            project_id="11111111-1111-1111-1111-111111111111",
-            name="QIS simulation — 01_qubit_control — 2026-07-15 094512 UTC",
-            root_collection_id="22222222-2222-2222-2222-222222222222",
-        )
+    def _modules(self, *, project):
         client = Mock()
-        client.auth_status.return_value = SimpleNamespace(user_email="learner@example.com")
-        client.create_project.return_value = project
+        client.auth_status.return_value = SimpleNamespace(
+            user_email="learner@example.com",
+            user_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        )
+        client.create_project.return_value = SimpleNamespace(
+            project_id="11111111-1111-4111-8111-111111111111",
+            name="QIS_SummerSchool_2024",
+            root_collection_id="22222222-2222-4222-8222-222222222222",
+        )
+        console = Mock()
+        console.find_owned_project.return_value = project
+        console.create_collection.return_value = {
+            "id": "33333333-3333-4333-8333-333333333333",
+        }
         dataerai_module = ModuleType("dataerai")
         dataerai_module.DataeraiClient = Mock(return_value=client)
+        console_module = ModuleType("dataerai_console_api")
+        console_module.DataeraiConsoleAPI = Mock(return_value=console)
+        return client, console, dataerai_module, console_module
+
+    def test_reuses_repository_project_and_creates_dated_collection(self) -> None:
+        existing = {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "name": "QIS_SummerSchool_2024",
+            "root_collection_id": "22222222-2222-4222-8222-222222222222",
+        }
+        client, console, dataerai_module, console_module = self._modules(
+            project=existing
+        )
 
         with (
-            patch.dict(sys.modules, {"dataerai": dataerai_module}),
+            patch.dict(
+                sys.modules,
+                {
+                    "dataerai": dataerai_module,
+                    "dataerai_console_api": console_module,
+                },
+            ),
             patch.object(notebook_runtime, "datetime", _FixedDateTime),
+            patch.object(
+                notebook_runtime,
+                "_repository_identity",
+                return_value=(
+                    "https://github.com/jagar2/QIS_SummerSchool_2024.git",
+                    "QIS_SummerSchool_2024",
+                ),
+            ),
         ):
-            created, collection_title = notebook_runtime._create_run_project(
+            destination = notebook_runtime._create_run_collection(
                 "4x2/simulation/notebooks/01_qubit_control.ipynb",
+                root=ROOT,
                 binary_path="/tmp/dataerai",
             )
 
-        self.assertIs(created, project)
+        self.assertFalse(destination.project_created)
+        self.assertEqual(destination.project_name, "QIS_SummerSchool_2024")
         self.assertEqual(
-            collection_title,
-            "QIS simulation — 01_qubit_control — 2026-07-15 094512 UTC root",
+            destination.collection_title,
+            "2026-07-15 094512 UTC — 01_qubit_control",
         )
-        client.create_project.assert_called_once()
-        project_name, = client.create_project.call_args.args
-        self.assertIn("2026-07-15", project_name)
-        self.assertIn("01_qubit_control", project_name)
+        self.assertEqual(
+            destination.collection_id,
+            "33333333-3333-4333-8333-333333333333",
+        )
+        client.create_project.assert_not_called()
+        console.create_collection.assert_called_once()
         client.close.assert_called_once_with()
 
-    def test_configure_uses_new_project_and_its_collection(self) -> None:
-        project = SimpleNamespace(
-            project_id="11111111-1111-1111-1111-111111111111",
-            name="dated project",
-            root_collection_id="22222222-2222-2222-2222-222222222222",
+    def test_creates_repository_project_only_when_missing(self) -> None:
+        client, _, dataerai_module, console_module = self._modules(project=None)
+
+        with (
+            patch.dict(
+                sys.modules,
+                {
+                    "dataerai": dataerai_module,
+                    "dataerai_console_api": console_module,
+                },
+            ),
+            patch.object(notebook_runtime, "datetime", _FixedDateTime),
+            patch.object(
+                notebook_runtime,
+                "_repository_identity",
+                return_value=("git@example/repo.git", "repo"),
+            ),
+        ):
+            destination = notebook_runtime._create_run_collection(
+                "4x2/simulation/notebooks/01_qubit_control.ipynb",
+                root=ROOT,
+                binary_path="/tmp/dataerai",
+            )
+
+        self.assertTrue(destination.project_created)
+        client.create_project.assert_called_once()
+        self.assertEqual(client.create_project.call_args.args[0], "repo")
+
+    def test_configure_routes_every_upload_to_new_run_collection(self) -> None:
+        destination = notebook_runtime._RunDestination(
+            project_id="11111111-1111-4111-8111-111111111111",
+            project_name="QIS_SummerSchool_2024",
+            root_collection_id="22222222-2222-4222-8222-222222222222",
+            collection_id="33333333-3333-4333-8333-333333333333",
+            collection_title="2026-07-15 094512 UTC — 01_qubit_control",
+            project_created=False,
         )
         provenance = SimpleNamespace()
         start = Mock(return_value=provenance)
@@ -84,35 +153,24 @@ class SimulationNotebookRuntimeTests(unittest.TestCase):
             patch.object(notebook_runtime, "_repository_root", return_value=ROOT),
             patch.object(
                 notebook_runtime,
-                "_create_run_project",
-                return_value=(project, "dated project root"),
-            ),
-            patch.dict(
-                notebook_runtime.os.environ,
-                {
-                    "DATAERAI_OWNER_TYPE": "user",
-                    "DATAERAI_OWNER_ID": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-                },
-                clear=False,
+                "_create_run_collection",
+                return_value=destination,
             ),
         ):
             result = notebook_runtime.configure_notebook(
                 "4x2/simulation/notebooks/01_qubit_control.ipynb",
-                create_run_project=True,
+                create_run_collection=True,
             )
 
         self.assertIs(result, provenance)
         self.assertEqual(start.call_args.kwargs["owner_type"], "project")
-        self.assertEqual(start.call_args.kwargs["owner_id"], project.project_id)
+        self.assertEqual(start.call_args.kwargs["owner_id"], destination.project_id)
         self.assertEqual(
             start.call_args.kwargs["collection_id"],
-            project.root_collection_id,
+            destination.collection_id,
         )
-        self.assertEqual(provenance.run_project_id, project.project_id)
-        self.assertEqual(
-            provenance.run_collection_id,
-            project.root_collection_id,
-        )
+        self.assertEqual(provenance.run_project_id, destination.project_id)
+        self.assertEqual(provenance.run_collection_id, destination.collection_id)
 
 
 if __name__ == "__main__":

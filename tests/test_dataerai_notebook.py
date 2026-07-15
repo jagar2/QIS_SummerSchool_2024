@@ -33,6 +33,7 @@ class FakeClient:
         self.uploads = []
         self.relationships = []
         self.metadata_updates = []
+        self.record_types = {}
         self.projects = []
         self.closed = False
         self.user_id = user_id
@@ -67,6 +68,9 @@ class FakeClient:
 
     def set_metadata(self, asset_id, **kwargs):
         self.metadata_updates.append((asset_id, kwargs))
+
+    def set_record_type(self, asset_id, *, record_type):
+        self.record_types[asset_id] = record_type
 
     def close(self):
         self.closed = True
@@ -339,7 +343,10 @@ def test_numpy_and_image_outputs_are_individual_records(tmp_path):
     formats = {item["kwargs"]["metadata"]["output"]["format"] for item in outputs}
     assert formats == {"npz", "png"}
     npz_output = next(item for item in outputs if item["path"].suffix == ".npz")
+    png_output = next(item for item in outputs if item["path"].suffix == ".png")
     assert npz_output["kwargs"]["metadata"]["output"]["shape"] == [2, 3]
+    assert client.record_types[npz_output["asset_id"]] == "measurement"
+    assert client.record_types[png_output["asset_id"]] == "figure"
     analysis_link = next(
         item
         for item in client.relationships
@@ -389,6 +396,38 @@ def test_all_generated_files_keep_the_run_project_and_collection(tmp_path):
             "owner_id": PROJECT_ID,
             "collection_id": COLLECTION_ID,
         }
+
+
+def test_record_types_cover_notebook_code_workflow_and_logs(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    simulation = repo / "4x2" / "simulation" / "notebooks" / "lesson.ipynb"
+    simulation.parent.mkdir(parents=True)
+    simulation.write_text('{"cells": [], "metadata": {}}', encoding="utf-8")
+    client = FakeClient()
+    tracker = NotebookProvenance(
+        simulation,
+        client=client,
+        shell=FakeShell(),
+        spool_root=repo / ".dataerai" / "runs",
+    ).start()
+
+    tracker.record_cell(
+        source="config = {'frequency': 500}",
+        assigned_names=["config"],
+        user_ns={"config": {"frequency": 500}},
+    )
+    tracker.finish()
+
+    typed_by_kind = {}
+    for upload in client.uploads:
+        kind = upload["kwargs"]["metadata"]["record_kind"]
+        typed_by_kind.setdefault(kind, set()).add(client.record_types[upload["asset_id"]])
+    assert typed_by_kind["notebook_source"] == {"jupyter_notebook"}
+    assert typed_by_kind["notebook_run"] == {"simulation"}
+    assert typed_by_kind["cell_output"] == {"protocol_workflow"}
+    assert typed_by_kind["cell_execution"] == {"log"}
+    assert typed_by_kind["notebook_run_summary"] == {"log"}
 
 
 def test_secret_named_assignments_are_redacted(tmp_path):

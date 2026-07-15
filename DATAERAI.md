@@ -139,6 +139,24 @@ metadata so the routing is auditable.
 | Scalars and other assigned values | A per-cell `assigned-values.json` record. |
 | stdout, stderr, tracebacks, text/HTML/JSON displays | The cell-execution JSON record. |
 
+### Research-object types
+
+The recorder sets Dataerai's real `record_type` field; it does not rely on tags
+or leave every upload at the Dataset default.
+
+| Provenance artifact | Dataerai type |
+| --- | --- |
+| `.ipynb` notebook source | Jupyter Notebook |
+| Python modules and firmware descriptions | Software / Code |
+| Notebook run manifest | Simulation for simulation notebooks; Measurement for board notebooks |
+| PNG/JPEG/SVG plots and rich displays | Figure |
+| Simulated raw arrays and traces | Simulation |
+| Board-acquired raw arrays and traces | Measurement |
+| Fits, derived arrays, and result tables | Analysis |
+| Configuration dictionaries | Protocol / Workflow |
+| Calibration inputs | Calibration |
+| Cell execution and final summary records | Log |
+
 Secret-looking assignment names such as `password`, `token`, `api_key`, and
 `credential` are redacted. Imported modules, functions, and classes are not
 serialized as outputs; their definitions/import statements remain in the cell

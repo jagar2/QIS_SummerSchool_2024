@@ -17,14 +17,14 @@ HERE = Path(__file__).resolve().parent
 NOTEBOOK_DIR = HERE / "notebooks"
 
 
-def _setup_cell(filename: str, *, create_run_project: bool = False) -> str:
+def _setup_cell(filename: str, *, create_run_collection: bool = False) -> str:
     relative = f"4x2/simulation/notebooks/{filename}"
-    project_option = ", create_run_project=True" if create_run_project else ""
+    collection_option = ", create_run_collection=True" if create_run_collection else ""
     owner_reset = ""
-    if create_run_project:
+    if create_run_collection:
         owner_reset = '''import os
 
-# A fresh project owns this run, so ignore owner settings inherited by Jupyter.
+# The repository project and dated run collection own this run.
 os.environ["DATAERAI_OWNER_TYPE"] = "auto"
 os.environ.pop("DATAERAI_OWNER_ID", None)
 os.environ.pop("DATAERAI_COLLECTION_ID", None)
@@ -44,7 +44,7 @@ if str(SIMULATION_DIR) not in sys.path:
 
 from notebook_runtime import configure_notebook
 
-dataerai = configure_notebook("{relative}"{project_option})
+dataerai = configure_notebook("{relative}"{collection_option})
 dataerai'''
 
 
@@ -57,7 +57,7 @@ def _notebook(
     filename: str,
     cells: Iterable,
     *,
-    create_run_project: bool = False,
+    create_run_collection: bool = False,
 ):
     notebook = new_notebook(
         cells=[
@@ -71,7 +71,7 @@ def _notebook(
                 "Jupyter with `DATAERAI_CAPTURE=0`."
             ),
             new_code_cell(
-                _setup_cell(filename, create_run_project=create_run_project)
+                _setup_cell(filename, create_run_collection=create_run_collection)
             ),
             *cells,
         ],
@@ -251,7 +251,7 @@ print(f"Injected T2:       {ramsey.metadata['t2_us']:.2f} µs")'''
         "Simulated QICK Lab 1 — Qubit control",
         filename,
         cells,
-        create_run_project=True,
+        create_run_collection=True,
     )
 
 
@@ -404,7 +404,12 @@ print(f"Injected dispersive shift: {soc.model.dispersive_shift_mhz:+.3f} MHz")''
             "or the FPGA decimation filters tap-by-tap."
         ),
     ]
-    return filename, _notebook("Simulated QICK Lab 2 — Resonator spectroscopy", filename, cells)
+    return filename, _notebook(
+        "Simulated QICK Lab 2 — Resonator spectroscopy",
+        filename,
+        cells,
+        create_run_collection=True,
+    )
 
 
 def qubit_readout_notebook():
@@ -603,7 +608,12 @@ print(f"Best fidelity:  {100 * fidelities[best_gain_index, best_frequency_index]
             "higher transmon levels, mixer images, board-specific trigger latency, or true measurement backaction."
         ),
     ]
-    return filename, _notebook("Simulated QICK Lab 3 — Qubit readout", filename, cells)
+    return filename, _notebook(
+        "Simulated QICK Lab 3 — Qubit readout",
+        filename,
+        cells,
+        create_run_collection=True,
+    )
 
 
 def build_notebooks() -> list[Path]:

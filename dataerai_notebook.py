@@ -68,6 +68,7 @@ _DEPENDENCY_SUFFIXES = {
 _MAX_DEPENDENCY_UPLOAD_BYTES = 2_000_000
 _TITLE_MAX_LENGTH = 255
 _MANAGED_PROJECT_NAME = "QIS Summer School 2024 notebook records"
+_FIGURE_FORMATS = {"png", "jpg", "jpeg", "svg"}
 
 
 def _utc_now() -> str:
@@ -291,6 +292,7 @@ class NotebookProvenance:
         self.owner_resolution: str | None = None
         self.collection_id = collection_id
         self._upload_destination: dict[str, str | None] | None = None
+        self._console_api: Any | None = None
         self.binary_path = binary_path
         self.on_error = on_error
         self.client = client
@@ -925,9 +927,11 @@ class NotebookProvenance:
         tags: list[str],
     ) -> str:
         destination = self._destination_metadata()
+        record_type = self._record_type_for_upload(path, metadata)
         routed_metadata = {
             **metadata,
             "destination": destination,
+            "record_type": record_type,
         }
         result = self.client.upload(
             str(path),
@@ -939,8 +943,64 @@ class NotebookProvenance:
             tags=tags,
             metadata=_json_safe(routed_metadata),
         )
+        self._set_asset_record_type(result.asset_id, record_type)
         self.asset_count += 1
         return result.asset_id
+
+    def _record_type_for_upload(
+        self,
+        path: Path,
+        metadata: Mapping[str, Any],
+    ) -> str:
+        """Map each provenance artifact to Dataerai's research-object taxonomy."""
+
+        record_kind = str(metadata.get("record_kind") or "")
+        is_simulation = "/simulation/" in f"/{self.notebook_relative_path}"
+        run_type = "simulation" if is_simulation else "measurement"
+
+        if record_kind == "notebook_source":
+            return "jupyter_notebook"
+        if record_kind == "notebook_dependency":
+            dependency = metadata.get("dependency") or {}
+            if path.suffix.lower() in {".py", ".bit", ".hwh"}:
+                return "software_code"
+            if dependency.get("role") == "input_data":
+                return "calibration"
+            return "software_code"
+        if record_kind == "dependency_manifest":
+            return "protocol_workflow"
+        if record_kind == "notebook_run":
+            return run_type
+        if record_kind in {"cell_execution", "notebook_run_summary"}:
+            return "log"
+        if record_kind == "cell_output":
+            output = metadata.get("output") or {}
+            file_format = str(output.get("format") or path.suffix.lstrip(".")).lower()
+            role = str(output.get("role") or "")
+            name = str(output.get("name") or path.stem).lower()
+            if file_format in _FIGURE_FORMATS:
+                return "figure"
+            if role == "configuration":
+                if re.search(r"(?:^|_)(?:prog|program)(?:$|_)", name):
+                    return "software_code"
+                return "protocol_workflow"
+            if role == "raw_data":
+                return run_type
+            return "analysis"
+        return "analysis"
+
+    def _set_asset_record_type(self, asset_id: str, record_type: str) -> None:
+        """Set the real Console field, using the public SDK when it exposes it."""
+
+        setter = getattr(self.client, "set_record_type", None)
+        if callable(setter):
+            setter(asset_id, record_type=record_type)
+            return
+        if self._console_api is None:
+            from dataerai_console_api import DataeraiConsoleAPI
+
+            self._console_api = DataeraiConsoleAPI()
+        self._console_api.set_record_type(asset_id, record_type)
 
     def _link(
         self,

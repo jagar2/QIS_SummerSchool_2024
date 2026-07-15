@@ -31,11 +31,9 @@ class SimulationNotebookTests(unittest.TestCase):
             )
             self.assertTrue(notebook.metadata["qick_simulation"]["simulated"])
 
-        qubit_control = nbformat.read(
-            NOTEBOOK_DIR / "01_qubit_control.ipynb",
-            as_version=4,
-        )
-        self.assertIn("create_run_project=True", qubit_control.cells[1].source)
+        for filename in EXPECTED_NOTEBOOKS:
+            notebook = nbformat.read(NOTEBOOK_DIR / filename, as_version=4)
+            self.assertIn("create_run_collection=True", notebook.cells[1].source)
 
     def test_notebook_code_has_no_board_runtime_imports(self) -> None:
         forbidden = (

@@ -38,12 +38,20 @@ The notebooks enable Dataerai provenance by default and honor the same
 `DATAERAI_BINARY`, and `DATAERAI_ON_ERROR` environment variables as the board
 notebooks.
 
-On every captured run, `01_qubit_control.ipynb` creates a fresh project named
-`QIS simulation — 01_qubit_control — YYYY-MM-DD HHMMSS TZ`. Dataerai creates
-the project's root collection at the same time, using the project name followed
-by `root`, and the notebook writes its provenance records into that collection.
-This per-run destination intentionally takes precedence over owner or collection
-variables inherited by the Jupyter server.
+The first captured run creates one project named after the Git repository
+(`QIS_SummerSchool_2024` for this repository); later runs reuse it. Every
+notebook run creates a child collection named
+`YYYY-MM-DD HHMMSS TZ — <notebook_name>` beneath that project's root. All
+notebook source, dependencies, cell records, arrays, figures, analyses, and
+run summaries go into that dated collection. This destination intentionally
+takes precedence over owner or collection variables inherited by the Jupyter
+server.
+
+Dataerai research-object types are assigned from artifact semantics instead of
+falling back to Dataset: notebooks are Jupyter Notebook, Python/firmware inputs
+are Software / Code, figures are Figure, simulated measurements are Simulation,
+derived results are Analysis, configurations are Protocol / Workflow,
+calibration inputs are Calibration, and execution records are Log.
 
 For a completely offline simulation without Dataerai writes:
 
