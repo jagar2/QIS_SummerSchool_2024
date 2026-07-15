@@ -11,6 +11,7 @@ from dataerai_notebook import DisplayOutput, NotebookProvenance, SCHEMA
 
 USER_ID = "11111111-1111-4111-8111-111111111111"
 PROJECT_ID = "22222222-2222-4222-8222-222222222222"
+COLLECTION_ID = "33333333-3333-4333-8333-333333333333"
 
 
 class FakeShell:
@@ -71,7 +72,7 @@ class FakeClient:
         self.closed = True
 
 
-def make_tracker(tmp_path: Path):
+def make_tracker(tmp_path: Path, **tracker_kwargs):
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / ".git").mkdir()
@@ -84,6 +85,7 @@ def make_tracker(tmp_path: Path):
         client=client,
         shell=shell,
         spool_root=repo / ".dataerai" / "runs",
+        **tracker_kwargs,
     ).start()
     return tracker, client, shell
 
@@ -344,6 +346,49 @@ def test_numpy_and_image_outputs_are_individual_records(tmp_path):
         if item[2]["relationship_type"] == "analysis_of"
     )
     assert analysis_link[2]["analysis_mode"] == "non_destructive"
+
+
+def test_all_generated_files_keep_the_run_project_and_collection(tmp_path):
+    import base64
+
+    import numpy as np
+
+    tracker, client, _ = make_tracker(
+        tmp_path,
+        owner_type="project",
+        owner_id=PROJECT_ID,
+        collection_id=COLLECTION_ID,
+    )
+    png = base64.b64encode(b"generated-plot").decode("ascii")
+
+    # Changing public attributes after startup must not reroute later outputs.
+    tracker.owner_type = "user"
+    tracker.owner_id = USER_ID
+    tracker.collection_id = None
+    tracker.record_cell(
+        source="iq = acquire()",
+        assigned_names=["iq"],
+        user_ns={"iq": np.arange(4)},
+        displays=[DisplayOutput(data={"image/png": png})],
+    )
+    tracker.finish()
+
+    generated_formats = {
+        upload["kwargs"]["metadata"]["output"]["format"]
+        for upload in client.uploads
+        if upload["kwargs"]["metadata"]["record_kind"] == "cell_output"
+    }
+    assert generated_formats == {"npz", "png"}
+    for upload in client.uploads:
+        kwargs = upload["kwargs"]
+        assert kwargs["owner_type"] == "project"
+        assert kwargs["owner_id"] == PROJECT_ID
+        assert kwargs["collection_id"] == COLLECTION_ID
+        assert kwargs["metadata"]["destination"] == {
+            "owner_type": "project",
+            "owner_id": PROJECT_ID,
+            "collection_id": COLLECTION_ID,
+        }
 
 
 def test_secret_named_assignments_are_redacted(tmp_path):

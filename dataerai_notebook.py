@@ -290,6 +290,7 @@ class NotebookProvenance:
         self.owner_id = owner_id
         self.owner_resolution: str | None = None
         self.collection_id = collection_id
+        self._upload_destination: dict[str, str | None] | None = None
         self.binary_path = binary_path
         self.on_error = on_error
         self.client = client
@@ -382,6 +383,7 @@ class NotebookProvenance:
             "record_kind": record_kind,
             "course": COURSE,
             "tutorial": self._tutorial_metadata(),
+            "destination": self._destination_metadata(),
             "run": {
                 "run_id": self.run_id,
                 "started_at": self.started_at,
@@ -396,7 +398,15 @@ class NotebookProvenance:
             "record_kind": record_kind,
             "course": COURSE,
             "tutorial": self._tutorial_metadata(),
+            "destination": self._destination_metadata(),
         }
+
+    def _destination_metadata(self) -> dict[str, str | None]:
+        """Return the immutable owner and collection selected when the run began."""
+
+        if self._upload_destination is None:
+            raise RuntimeError("The notebook upload destination has not been resolved")
+        return dict(self._upload_destination)
 
     def _tags(self, record_kind: str, *extra: str) -> list[str]:
         return [
@@ -558,6 +568,18 @@ class NotebookProvenance:
             )
         auth = self.client.auth_status()
         self._resolve_owner(auth)
+        if self.collection_id is not None:
+            self.collection_id = _uuid_text(
+                self.collection_id,
+                field_name="DATAERAI_COLLECTION_ID",
+            )
+        if self.owner_id is None:  # Defensive: _resolve_owner() must set this.
+            raise RuntimeError("The notebook upload owner has not been resolved")
+        self._upload_destination = {
+            "owner_type": self.owner_type,
+            "owner_id": self.owner_id,
+            "collection_id": self.collection_id,
+        }
 
         notebook_metadata = self._origin_metadata("notebook_source")
         notebook_sha256 = _sha256_bytes(self.notebook_path.read_bytes())
@@ -902,15 +924,20 @@ class NotebookProvenance:
         metadata: dict[str, Any],
         tags: list[str],
     ) -> str:
+        destination = self._destination_metadata()
+        routed_metadata = {
+            **metadata,
+            "destination": destination,
+        }
         result = self.client.upload(
             str(path),
             title=title,
             description=description,
-            owner_type=self.owner_type,
-            owner_id=self.owner_id,
-            collection_id=self.collection_id,
+            owner_type=destination["owner_type"],
+            owner_id=destination["owner_id"],
+            collection_id=destination["collection_id"],
             tags=tags,
-            metadata=_json_safe(metadata),
+            metadata=_json_safe(routed_metadata),
         )
         self.asset_count += 1
         return result.asset_id

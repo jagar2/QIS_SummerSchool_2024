@@ -122,6 +122,13 @@ Every following code cell is explicitly wrapped. The wrapper streams stdout and
 stderr to Jupyter normally, captures them at the same time, records rich display
 data, and serializes assigned scientific values:
 
+The owner and collection resolved by the setup cell are sealed for the lifetime
+of the run. Every upload—including generated arrays, tables, figures, rich
+displays, cell records, and the final summary—uses that same destination, even
+if environment variables or runtime attributes change later. Each asset also
+stores the destination owner type, owner UUID, and collection UUID in its
+metadata so the routing is auditable.
+
 | Output | Dataerai content |
 | --- | --- |
 | NumPy arrays and tuples of arrays | Compressed `.npz`, with shape and dtype metadata. |
