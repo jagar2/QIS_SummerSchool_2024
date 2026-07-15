@@ -17,9 +17,20 @@ HERE = Path(__file__).resolve().parent
 NOTEBOOK_DIR = HERE / "notebooks"
 
 
-def _setup_cell(filename: str) -> str:
+def _setup_cell(filename: str, *, create_run_project: bool = False) -> str:
     relative = f"4x2/simulation/notebooks/{filename}"
-    return f'''from pathlib import Path
+    project_option = ", create_run_project=True" if create_run_project else ""
+    owner_reset = ""
+    if create_run_project:
+        owner_reset = '''import os
+
+# A fresh project owns this run, so ignore owner settings inherited by Jupyter.
+os.environ["DATAERAI_OWNER_TYPE"] = "auto"
+os.environ.pop("DATAERAI_OWNER_ID", None)
+os.environ.pop("DATAERAI_COLLECTION_ID", None)
+
+'''
+    return owner_reset + f'''from pathlib import Path
 import sys
 
 REPO_ROOT = next(
@@ -33,7 +44,7 @@ if str(SIMULATION_DIR) not in sys.path:
 
 from notebook_runtime import configure_notebook
 
-dataerai = configure_notebook("{relative}")
+dataerai = configure_notebook("{relative}"{project_option})
 dataerai'''
 
 
@@ -41,7 +52,13 @@ def _code(source: str):
     return new_code_cell("%%dataerai\n" + source.strip() + "\n")
 
 
-def _notebook(title: str, filename: str, cells: Iterable):
+def _notebook(
+    title: str,
+    filename: str,
+    cells: Iterable,
+    *,
+    create_run_project: bool = False,
+):
     notebook = new_notebook(
         cells=[
             new_markdown_cell(
@@ -53,7 +70,9 @@ def _notebook(title: str, filename: str, cells: Iterable):
                 "Dataerai provenance capture is enabled by default. For a completely offline run, launch "
                 "Jupyter with `DATAERAI_CAPTURE=0`."
             ),
-            new_code_cell(_setup_cell(filename)),
+            new_code_cell(
+                _setup_cell(filename, create_run_project=create_run_project)
+            ),
             *cells,
         ],
         metadata={
@@ -228,7 +247,12 @@ print(f"Injected T2:       {ramsey.metadata['t2_us']:.2f} µs")'''
             "the board notebook when register timing and real calibration are the learning objective."
         ),
     ]
-    return filename, _notebook("Simulated QICK Lab 1 — Qubit control", filename, cells)
+    return filename, _notebook(
+        "Simulated QICK Lab 1 — Qubit control",
+        filename,
+        cells,
+        create_run_project=True,
+    )
 
 
 def resonator_notebook():

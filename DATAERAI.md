@@ -38,7 +38,7 @@ python -m pip install -r requirements-dataerai.txt
 ```
 
 The requirements intentionally pin the provenance-capable beta channel
-(`dataerai-cli-beta==0.1.9`, `dataerai-sdk==0.2.0b7`). The stable 0.1 SDK can
+(`dataerai-cli-beta==0.1.12`, `dataerai-sdk==0.2.0b10`). The stable 0.1 SDK can
 upload data but does not expose `create_relationship()`, so it cannot satisfy
 the continuous-lineage guarantee. Use a clean environment, or remove another
 `dataerai-cli*` channel before installing this one, because the channel packages
@@ -54,7 +54,7 @@ dataerai auth status
 For a remote lab computer, JupyterHub, or any machine without a usable browser:
 
 ```bash
-dataerai auth login --device
+dataerai auth login --device --client-id dataerai-mobile
 ```
 
 The command prints a verification URL. Open it on any device, approve the
@@ -64,7 +64,8 @@ credential store; no token or password is written into a notebook.
 If you use a non-default deployment, include its URL:
 
 ```bash
-dataerai auth login --device --server https://your-dataerai-server.example
+dataerai auth login --device --client-id dataerai-mobile \
+  --server https://your-dataerai-server.example
 ```
 
 ## 2. Choose where the records belong
@@ -74,10 +75,10 @@ required. The recorder calls `auth_status()` first and resolves a UUID owner:
 
 - A newer SDK that returns `auth_status().user_id` stores records in the
   signed-in user's space.
-- The pinned `dataerai-sdk==0.2.0b7` returns only `user_email`. An email is not a
-  valid asset owner UUID, so the recorder calls `create_project()` once to make
-  **QIS Summer School 2024 notebook records**. It reuses that project on later
-  runs using `.dataerai/owner-projects.json`, which is local and ignored by Git.
+- If an older SDK returns only `user_email`, the recorder calls
+  `create_project()` once to make **QIS Summer School 2024 notebook records**.
+  It reuses that project on later runs using `.dataerai/owner-projects.json`,
+  which is local and ignored by Git.
 
 The setup cell prints the resolved owner type, UUID, and resolution method. To
 save into an existing project or a particular collection instead, set these

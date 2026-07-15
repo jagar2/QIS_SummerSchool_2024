@@ -38,6 +38,13 @@ The notebooks enable Dataerai provenance by default and honor the same
 `DATAERAI_BINARY`, and `DATAERAI_ON_ERROR` environment variables as the board
 notebooks.
 
+On every captured run, `01_qubit_control.ipynb` creates a fresh project named
+`QIS simulation — 01_qubit_control — YYYY-MM-DD HHMMSS TZ`. Dataerai creates
+the project's root collection at the same time, using the project name followed
+by `root`, and the notebook writes its provenance records into that collection.
+This per-run destination intentionally takes precedence over owner or collection
+variables inherited by the Jupyter server.
+
 For a completely offline simulation without Dataerai writes:
 
 ```bash
@@ -51,7 +58,8 @@ hand-edit the generated notebooks; update the simulator or generator and run:
 
 ```bash
 python 4x2/simulation/regenerate_notebooks.py
-python -m unittest tests.test_qick_simulator tests.test_simulation_notebooks
+python -m unittest tests.test_qick_simulator tests.test_simulation_notebooks \
+  tests.test_simulation_notebook_runtime
 ```
 
 Regeneration always disables Dataerai capture so it cannot create remote records
