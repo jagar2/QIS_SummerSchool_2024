@@ -37,6 +37,13 @@ def _register_passthrough_magic() -> None:
     shell.register_magic_function(dataerai_passthrough, "cell", "dataerai")
 
 
+class _DisabledCapture(dict):
+    """Offline capture status with the same finalization surface as a live run."""
+
+    def finish(self) -> None:
+        return None
+
+
 @dataclass(frozen=True)
 class _RunDestination:
     project_id: str
@@ -163,11 +170,11 @@ def configure_notebook(
 
     if not _capture_enabled():
         _register_passthrough_magic()
-        status = {
-            "mode": "simulation-only",
-            "dataerai_capture": False,
-            "notebook": notebook_relative_path,
-        }
+        status = _DisabledCapture(
+            mode="simulation-only",
+            dataerai_capture=False,
+            notebook=notebook_relative_path,
+        )
         print("Simulation mode active; Dataerai capture is disabled for this run.")
         return status
 

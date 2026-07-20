@@ -34,6 +34,8 @@ class SimulationNotebookTests(unittest.TestCase):
         for filename in EXPECTED_NOTEBOOKS:
             notebook = nbformat.read(NOTEBOOK_DIR / filename, as_version=4)
             self.assertIn("create_run_collection=True", notebook.cells[1].source)
+            self.assertEqual(notebook.cells[-1].source, "dataerai.finish()\n")
+            self.assertEqual(notebook.cells[-1].cell_type, "code")
 
     def test_notebook_code_has_no_board_runtime_imports(self) -> None:
         forbidden = (

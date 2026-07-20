@@ -57,6 +57,20 @@ class SimulationNotebookRuntimeTests(unittest.TestCase):
         console_module.DataeraiConsoleAPI = Mock(return_value=console)
         return client, console, dataerai_module, console_module
 
+    def test_offline_capture_can_be_finalized(self) -> None:
+        with (
+            patch.object(notebook_runtime, "_capture_enabled", return_value=False),
+            patch.object(notebook_runtime, "_repository_root", return_value=ROOT),
+            patch.object(notebook_runtime, "_register_passthrough_magic"),
+        ):
+            result = notebook_runtime.configure_notebook(
+                "4x2/simulation/notebooks/01_qubit_control.ipynb",
+            )
+
+        self.assertEqual(result["mode"], "simulation-only")
+        self.assertFalse(result["dataerai_capture"])
+        self.assertIsNone(result.finish())
+
     def test_reuses_repository_project_and_creates_dated_collection(self) -> None:
         existing = {
             "id": "11111111-1111-4111-8111-111111111111",
