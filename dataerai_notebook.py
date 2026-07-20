@@ -69,6 +69,12 @@ _MAX_DEPENDENCY_UPLOAD_BYTES = 2_000_000
 _TITLE_MAX_LENGTH = 255
 _MANAGED_PROJECT_NAME = "QIS Summer School 2024 notebook records"
 _FIGURE_FORMATS = {"png", "jpg", "jpeg", "svg"}
+_UPLOAD_ATTEMPTS = 3
+_UPLOAD_RETRY_BASE_SECONDS = 1.0
+_TRANSIENT_UPLOAD_ERROR = re.compile(
+    r"(?:HTTP 50[0234]|timed?\s*out|timeout|temporar|connection\s+(?:reset|refused|closed))",
+    re.IGNORECASE,
+)
 
 
 def _utc_now() -> str:
@@ -93,6 +99,12 @@ def _title(*parts: str) -> str:
     digest = _sha256_bytes(rendered.encode("utf-8"))[:12]
     prefix_length = _TITLE_MAX_LENGTH - len(digest) - 3
     return f"{rendered[:prefix_length].rstrip()} · {digest}"
+
+
+def _is_transient_upload_error(exc: Exception) -> bool:
+    """Return whether a failed SDK upload is safe to retry briefly."""
+
+    return bool(_TRANSIENT_UPLOAD_ERROR.search(str(exc)))
 
 
 def _uuid_text(value: Any, *, field_name: str) -> str:
@@ -933,16 +945,34 @@ class NotebookProvenance:
             "destination": destination,
             "record_type": record_type,
         }
-        result = self.client.upload(
-            str(path),
-            title=title,
-            description=description,
-            owner_type=destination["owner_type"],
-            owner_id=destination["owner_id"],
-            collection_id=destination["collection_id"],
-            tags=tags,
-            metadata=_json_safe(routed_metadata),
-        )
+        for attempt in range(1, _UPLOAD_ATTEMPTS + 1):
+            try:
+                result = self.client.upload(
+                    str(path),
+                    title=title,
+                    description=description,
+                    owner_type=destination["owner_type"],
+                    owner_id=destination["owner_id"],
+                    collection_id=destination["collection_id"],
+                    tags=tags,
+                    metadata=_json_safe(routed_metadata),
+                )
+                break
+            except Exception as exc:
+                if (
+                    attempt == _UPLOAD_ATTEMPTS
+                    or not _is_transient_upload_error(exc)
+                ):
+                    raise
+                delay = _UPLOAD_RETRY_BASE_SECONDS * (2 ** (attempt - 1))
+                warnings.warn(
+                    "Dataerai upload failed transiently; retrying "
+                    f"{path.name} in {delay:g}s "
+                    f"(attempt {attempt + 1}/{_UPLOAD_ATTEMPTS}).",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                time.sleep(delay)
         self._set_asset_record_type(result.asset_id, record_type)
         self.asset_count += 1
         return result.asset_id

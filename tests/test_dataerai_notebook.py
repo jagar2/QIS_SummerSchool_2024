@@ -107,6 +107,73 @@ def test_start_creates_notebook_and_run_assets(tmp_path):
     assert client.uploads[1]["kwargs"]["metadata"]["schema"] == SCHEMA
 
 
+def test_transient_upload_failure_is_retried(tmp_path, monkeypatch):
+    class TransientClient(FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.upload_attempts = 0
+
+        def upload(self, path, **kwargs):
+            self.upload_attempts += 1
+            if self.upload_attempts == 1:
+                raise RuntimeError(
+                    "create asset content: HTTP 502: Bad Gateway"
+                )
+            return super().upload(path, **kwargs)
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".git").mkdir()
+    notebook = repo / "lesson.ipynb"
+    notebook.write_text('{"cells": [], "metadata": {}}', encoding="utf-8")
+    client = TransientClient()
+    sleeps = []
+    monkeypatch.setattr("dataerai_notebook.time.sleep", sleeps.append)
+
+    NotebookProvenance(
+        notebook,
+        client=client,
+        shell=FakeShell(),
+        spool_root=repo / ".dataerai" / "runs",
+    ).start()
+
+    assert client.upload_attempts == 3
+    assert len(client.uploads) == 2
+    assert sleeps == [1.0]
+
+
+def test_permanent_upload_failure_is_not_retried(tmp_path, monkeypatch):
+    class PermanentClient(FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.upload_attempts = 0
+
+        def upload(self, path, **kwargs):
+            del path, kwargs
+            self.upload_attempts += 1
+            raise RuntimeError("create asset content: HTTP 400: Bad Request")
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".git").mkdir()
+    notebook = repo / "lesson.ipynb"
+    notebook.write_text('{"cells": [], "metadata": {}}', encoding="utf-8")
+    client = PermanentClient()
+    sleeps = []
+    monkeypatch.setattr("dataerai_notebook.time.sleep", sleeps.append)
+
+    with pytest.raises(RuntimeError, match="HTTP 400"):
+        NotebookProvenance(
+            notebook,
+            client=client,
+            shell=FakeShell(),
+            spool_root=repo / ".dataerai" / "runs",
+        ).start()
+
+    assert client.upload_attempts == 1
+    assert sleeps == []
+
+
 def test_auto_owner_creates_and_reuses_managed_project_for_legacy_sdk(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

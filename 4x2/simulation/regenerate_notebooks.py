@@ -74,6 +74,12 @@ def _notebook(
                 _setup_cell(filename, create_run_collection=create_run_collection)
             ),
             *cells,
+            new_markdown_cell(
+                "## Finalize this provenance run\n\n"
+                "This uploads the terminal run summary, links it to the last captured cell, "
+                "updates the run metadata, and closes the local Dataerai client."
+            ),
+            new_code_cell("dataerai.finish()\n"),
         ],
         metadata={
             "kernelspec": {
