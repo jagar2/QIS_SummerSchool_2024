@@ -219,6 +219,35 @@ next cell to create a disconnected history. Fix the login/network issue and
 rerun that cell. `warn` mode is available for fragile live experiments, but it
 can leave local-only records and should be used deliberately.
 
+## Reusing the recorder in another course
+
+`dataerai_notebook.py` is not specific to these labs. Four keyword arguments to
+`start_dataerai_notebook()` let another course use it without its records being
+tagged, titled, or typed as if they belonged to the summer school. Pass none of
+them and behaviour is unchanged.
+
+| Argument | Default | Purpose |
+| --- | --- | --- |
+| `run_type` | inferred from a `/simulation/` path segment | State `"simulation"` or `"measurement"` directly, for notebooks whose path does not encode it. |
+| `course` | the `COURSE` constant | Overlay `name`, `repository`, `instrument`, `slug`, `tag_prefix`, `record_prefix` and `project_name`. Partial overrides keep the rest. |
+| `tutorial_metadata` | derived from the lab layout | Overlay course-specific metadata. It is an overlay, not a replacement, because `_tags()` reads `['track']`. |
+| `require` | `True` | With `False`, a missing CLI/SDK/login prints how to enable capture and lets the notebook run un-instrumented instead of raising. Use it for public tutorials that must run without an account; keep the default anywhere a provenance gap matters. |
+
+```python
+dataerai = start_dataerai_notebook(
+    NOTEBOOK,
+    run_type="simulation",
+    course={"name": "QICK emulator tutorial", "slug": "qick-emulator-tutorial",
+            "tag_prefix": "qick-emu", "record_prefix": "QICK emulator notebook",
+            "project_name": "QICK emulator tutorial notebook records",
+            "repository": "https://gitlab.com/jagar222/qick"},
+    require=False,
+)
+```
+
+The first consumer is the QICK emulator tutorial at
+[jagar222/qick @ `feature/dataerai-provenance`](https://gitlab.com/jagar222/qick/-/tree/feature/dataerai-provenance).
+
 ## Maintaining the notebooks
 
 After adding notebooks or cells, regenerate and validate the wrappers:

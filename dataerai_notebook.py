@@ -47,6 +47,13 @@ COURSE = {
     "name": "QIS Summer School 2024",
     "repository": "https://github.com/jagar2/QIS_SummerSchool_2024",
     "instrument": "QICK",
+    # Identity used for tags, record titles, and the auto-created project.
+    # Another course passes `course=` so its runs are not filed, tagged, and
+    # titled as if they belonged to the summer school.
+    "slug": "qis-summer-school-2024",
+    "tag_prefix": "qis",
+    "record_prefix": "QIS notebook",
+    "project_name": "QIS Summer School 2024 notebook records",
 }
 _SECRET_KEY = re.compile(
     r"(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|credential)",
@@ -67,7 +74,6 @@ _DEPENDENCY_SUFFIXES = {
 }
 _MAX_DEPENDENCY_UPLOAD_BYTES = 2_000_000
 _TITLE_MAX_LENGTH = 255
-_MANAGED_PROJECT_NAME = "QIS Summer School 2024 notebook records"
 _FIGURE_FORMATS = {"png", "jpg", "jpeg", "svg"}
 
 
@@ -278,11 +284,17 @@ class NotebookProvenance:
         spool_root: str | Path | None = None,
         client: Any | None = None,
         shell: Any | None = None,
+        run_type: str | None = None,
+        tutorial_metadata: Mapping[str, Any] | None = None,
+        require: bool = True,
+        course: Mapping[str, Any] | None = None,
     ) -> None:
         if owner_type not in {"auto", "user", "project"}:
             raise ValueError("owner_type must be 'auto', 'user', or 'project'")
         if on_error not in {"fail_fast", "warn"}:
             raise ValueError("on_error must be 'fail_fast' or 'warn'")
+        if run_type is not None and run_type not in {"simulation", "measurement"}:
+            raise ValueError("run_type must be 'simulation' or 'measurement'")
 
         self.notebook_path = Path(notebook_path).expanduser().resolve()
         self.repo_root = self._find_repo_root(self.notebook_path.parent)
@@ -315,6 +327,17 @@ class NotebookProvenance:
         self.relationship_count = 0
         self.errors: list[dict[str, Any]] = []
         self.running = False
+        # Whether a run produced measurements or simulated output is normally
+        # inferred from the notebook's path. A caller that knows better -- an
+        # emulator tutorial living outside a `/simulation/` directory, say --
+        # states it, so nothing Verilator produced is ever typed as measured.
+        self.course = {**COURSE, **dict(course or {})}
+        self.require = require
+        self.disabled_reason: str | None = None
+        self.run_type = run_type
+        self._tutorial_metadata_override = (
+            dict(tutorial_metadata) if tutorial_metadata is not None else None
+        )
         self._run_metadata: dict[str, Any] = {}
         self._latest_role_asset: dict[str, str] = {}
 
@@ -345,13 +368,21 @@ class NotebookProvenance:
             topic = "qubit control"
         else:
             topic = "QICK experiment"
-        return {
+        metadata = {
             "notebook_path": relative,
             "notebook_name": self.notebook_path.stem,
             "track": track,
             "lab_day": int(day_match.group(1)) if day_match else None,
             "topic": topic,
         }
+        if self._tutorial_metadata_override is not None:
+            # Overlay rather than replace. The defaults above read the
+            # summer-school lab layout (labs_solns, LabDayN,
+            # resonator/readout/control), which says nothing useful about
+            # another course -- but callers downstream index these keys
+            # directly (`_tags()` reads ['track']), so they must all survive.
+            metadata.update(self._tutorial_metadata_override)
+        return metadata
 
     def _environment_metadata(self) -> dict[str, Any]:
         commit = _run_git(self.repo_root, "rev-parse", "HEAD")
@@ -373,7 +404,7 @@ class NotebookProvenance:
                 "qick": _package_version("qick"),
             },
             "git": {
-                "repository": remote or COURSE["repository"],
+                "repository": remote or self.course["repository"],
                 "commit": commit,
                 "dirty_at_start": bool(status),
             },
@@ -383,7 +414,7 @@ class NotebookProvenance:
         return {
             "schema": SCHEMA,
             "record_kind": record_kind,
-            "course": COURSE,
+            "course": self.course,
             "tutorial": self._tutorial_metadata(),
             "destination": self._destination_metadata(),
             "run": {
@@ -398,7 +429,7 @@ class NotebookProvenance:
         return {
             "schema": SCHEMA,
             "record_kind": record_kind,
-            "course": COURSE,
+            "course": self.course,
             "tutorial": self._tutorial_metadata(),
             "destination": self._destination_metadata(),
         }
@@ -413,11 +444,11 @@ class NotebookProvenance:
     def _tags(self, record_kind: str, *extra: str) -> list[str]:
         return [
             "data-notebook",
-            "qis-summer-school-2024",
+            _slug(self.course["slug"]),
             "qick",
             "jupyter",
             "continuous-provenance",
-            f"qis-run:{self.run_id}",
+            f"{self.course['tag_prefix']}-run:{self.run_id}",
             f"record-kind:{_slug(record_kind)}",
             *[_slug(item) for item in extra if item],
         ]
@@ -425,7 +456,7 @@ class NotebookProvenance:
     def _origin_tags(self, record_kind: str, *extra: str) -> list[str]:
         return [
             "data-notebook",
-            "qis-summer-school-2024",
+            _slug(self.course["slug"]),
             "qick",
             "jupyter",
             "continuous-provenance",
@@ -463,10 +494,10 @@ class NotebookProvenance:
                 "or install a newer provenance-capable SDK."
             )
         project = create_project(
-            _MANAGED_PROJECT_NAME,
+            self.course["project_name"],
             description=(
-                "Automatically created by the QIS Summer School notebooks so "
-                "Dataerai records have a valid UUID owner."
+                f"Automatically created by the {self.course['name']} notebooks "
+                "so Dataerai records have a valid UUID owner."
             ),
         )
         project_id = _uuid_text(
@@ -475,7 +506,7 @@ class NotebookProvenance:
         state["schema"] = SCHEMA
         state["owners"][user_email] = {
             "project_id": project_id,
-            "project_name": _MANAGED_PROJECT_NAME,
+            "project_name": self.course["project_name"],
             "created_at": _utc_now(),
         }
         _write_json(self._owner_state_path, state)
@@ -540,6 +571,17 @@ class NotebookProvenance:
                 "start_dataerai_notebook() must run inside IPython/Jupyter"
             )
 
+        try:
+            return self._start_tracked()
+        except Exception as exc:  # noqa: BLE001 - re-raised below when required
+            if self.require:
+                raise
+            self._start_disabled(exc)
+            return self
+
+    def _start_tracked(self) -> "NotebookProvenance":
+        """Connect, authenticate, anchor the run, and register the magic."""
+
         if self.client is None:
             try:
                 from dataerai import DataeraiClient
@@ -595,18 +637,19 @@ class NotebookProvenance:
         self.notebook_asset_id = self._upload(
             self.notebook_path,
             title=_title(
-                "QIS notebook source",
+                f"{self.course['record_prefix']} source",
                 self.notebook_relative_path,
                 f"sha256:{notebook_sha256[:12]}",
             ),
             description=(
                 "Versioned Jupyter notebook source for a provenance-tracked "
-                "QIS Summer School 2024 execution."
+                f"{self.course['name']} execution."
             ),
             metadata=notebook_metadata,
             tags=self._origin_tags(
                 "notebook_source",
-                f"qis-track:{self._tutorial_metadata()['track']}",
+                f"{self.course['tag_prefix']}-track:"
+                f"{self._tutorial_metadata()['track']}",
                 "asset-type:jupyter-notebook",
             ),
         )
@@ -627,7 +670,7 @@ class NotebookProvenance:
         self.run_asset_id = self._upload(
             run_manifest,
             title=_title(
-                "QIS notebook run", self.notebook_relative_path, self.run_id
+                f"{self.course['record_prefix']} run", self.notebook_relative_path, self.run_id
             ),
             description=(
                 "Execution manifest anchoring every cell and output in this "
@@ -658,6 +701,32 @@ class NotebookProvenance:
             f"  local spool: {self.run_dir}"
         )
         return self
+
+    def _start_disabled(self, exc: BaseException) -> None:
+        """Run without provenance, saying clearly what was skipped and why.
+
+        Only reachable with ``require=False``. A tutorial that anyone can open
+        -- in Colab, with no Dataerai account -- must still execute; silently
+        dropping provenance would be worse, so this is loud and names the fix.
+        """
+
+        self.disabled_reason = f"{type(exc).__name__}: {exc}"
+        self.running = False
+        # The magic is still registered: every instrumented cell must keep
+        # working, just without capture.
+        self.shell.register_magic_function(
+            self._cell_magic, magic_kind="cell", magic_name="dataerai"
+        )
+        print(
+            "Dataerai provenance is OFF for this notebook -- the cells below will\n"
+            "run normally, but nothing will be recorded.\n"
+            f"\n  reason: {self.disabled_reason}\n"
+            "\nTo record this run, install the pinned CLI and SDK and sign in:\n"
+            "    python -m pip install -r requirements-dataerai.txt\n"
+            "    dataerai auth login --device      # or: dataerai auth login\n"
+            "then re-run this cell.",
+            file=sys.stderr,
+        )
 
     def _discover_dependencies(self) -> list[Path]:
         """Find local code, calibration, and firmware referenced by a notebook."""
@@ -879,13 +948,13 @@ class NotebookProvenance:
             metadata = {
                 "schema": SCHEMA,
                 "record_kind": "notebook_dependency",
-                "course": COURSE,
+                "course": self.course,
                 "dependency": {**entry, "role": role},
             }
             dependency_asset_id = self._upload(
                 path,
                 title=_title(
-                    "QIS notebook dependency",
+                    f"{self.course['record_prefix']} dependency",
                     entry["path"],
                     f"sha256:{entry['sha256'][:12]}",
                 ),
@@ -956,7 +1025,7 @@ class NotebookProvenance:
 
         record_kind = str(metadata.get("record_kind") or "")
         is_simulation = "/simulation/" in f"/{self.notebook_relative_path}"
-        run_type = "simulation" if is_simulation else "measurement"
+        run_type = self.run_type or ("simulation" if is_simulation else "measurement")
 
         if record_kind == "notebook_source":
             return "jupyter_notebook"
@@ -1031,6 +1100,11 @@ class NotebookProvenance:
     def _cell_magic(self, line: str, cell: str) -> None:
         del line
         if not self.running:
+            if self.disabled_reason is not None:
+                # Provenance is off (see _start_disabled): behave like a plain
+                # cell so the notebook stays runnable end to end.
+                self.shell.run_cell(cell, store_history=False)
+                return
             raise RuntimeError("Dataerai provenance is not active for this notebook")
 
         started_at = _utc_now()
@@ -1283,7 +1357,7 @@ class NotebookProvenance:
             artifact.asset_id = self._upload(
                 artifact.path,
                 title=_title(
-                    "QIS notebook output",
+                    f"{self.course['record_prefix']} output",
                     self.notebook_relative_path,
                     self.run_id,
                     f"cell {sequence:04d}",
@@ -1624,6 +1698,12 @@ class NotebookProvenance:
         """Upload a terminal summary record and close the Dataerai client."""
 
         if not self.running:
+            if self.disabled_reason is not None:
+                print(
+                    "Dataerai provenance was off for this run; there is no summary "
+                    "to upload.",
+                    file=sys.stderr,
+                )
             return self.summary_asset_id
         self.finished_at = _utc_now()
         status = "completed_with_capture_errors" if self.errors else "completed"
@@ -1644,12 +1724,13 @@ class NotebookProvenance:
             self.summary_asset_id = self._upload(
                 summary_path,
                 title=_title(
-                    "QIS notebook run summary",
+                    f"{self.course['record_prefix']} run summary",
                     self.notebook_relative_path,
                     self.run_id,
                 ),
                 description=(
-                    "Terminal summary for a continuous QIS notebook provenance run."
+                    f"Terminal summary for a continuous {self.course['name']} "
+                    "provenance run."
                 ),
                 metadata=summary,
                 tags=self._tags(
