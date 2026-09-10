@@ -288,6 +288,8 @@ class NotebookProvenance:
         tutorial_metadata: Mapping[str, Any] | None = None,
         require: bool = True,
         course: Mapping[str, Any] | None = None,
+        collection_per_notebook: bool = False,
+        collection_title: str | None = None,
     ) -> None:
         if owner_type not in {"auto", "user", "project"}:
             raise ValueError("owner_type must be 'auto', 'user', or 'project'")
@@ -332,6 +334,12 @@ class NotebookProvenance:
         # emulator tutorial living outside a `/simulation/` directory, say --
         # states it, so nothing Verilator produced is ever typed as measured.
         self.course = {**COURSE, **dict(course or {})}
+        # One collection per notebook keeps each notebook's records grouped on
+        # their own instead of pooled into one course-wide bucket. An explicit
+        # collection_id always wins over this.
+        self.collection_per_notebook = collection_per_notebook
+        self.collection_title = collection_title
+        self.collection_resolution: str | None = None
         self.require = require
         self.disabled_reason: str | None = None
         self.run_type = run_type
@@ -517,6 +525,82 @@ class NotebookProvenance:
         self.owner_resolution = "managed_project_created"
         return project_id
 
+    @property
+    def _collection_state_path(self) -> Path:
+        return self.repo_root / ".dataerai" / "notebook-collections.json"
+
+    def _notebook_collection_title(self) -> str:
+        return self.collection_title or (
+            f"{self.course['record_prefix']}: {self.notebook_path.stem}"
+        )
+
+    def _resolve_notebook_collection(self) -> None:
+        """Find, else create, this notebook's own collection.
+
+        Stable across runs in three stages, cheapest first: a local cache keyed
+        by owner and notebook path, then an exact-title lookup under the same
+        owner, then creation. Without the title lookup a fresh checkout would
+        create a second collection beside the first.
+
+        The collection is owned by whoever owns the run -- a user-owned
+        collection with no parent is a valid top-level root -- so this needs no
+        project and does not move where records are owned.
+        """
+
+        title = self._notebook_collection_title()
+        key = f"{self.owner_type}:{self.owner_id}:{self.notebook_relative_path}"
+
+        state: dict[str, Any] = {"schema": SCHEMA, "collections": {}}
+        if self._collection_state_path.is_file():
+            try:
+                loaded = json.loads(self._collection_state_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict) and isinstance(loaded.get("collections"), dict):
+                    state = loaded
+            except (OSError, json.JSONDecodeError):
+                pass
+
+        cached = state["collections"].get(key)
+        if isinstance(cached, dict) and cached.get("collection_id"):
+            self.collection_id = _uuid_text(
+                cached["collection_id"], field_name="cached collection_id"
+            )
+            self.collection_resolution = "reused_cached"
+            return
+
+        console = self._console_client()
+        found = console.find_collection(title, owner_id=self.owner_id)
+        if found and found.get("id"):
+            collection_id = found["id"]
+            self.collection_resolution = "reused_existing"
+        else:
+            created = console.create_collection(
+                title=title,
+                description=(
+                    f"Records from {self.notebook_relative_path}, captured by the "
+                    f"{self.course['name']} notebook provenance recorder."
+                ),
+                tags=self._origin_tags("notebook_collection"),
+                owner_type=self.owner_type,
+                owner_id=self.owner_id,
+                types=["notebook-run", self.run_type or "measurement"],
+            )
+            collection_id = created.get("id")
+            self.collection_resolution = "created"
+
+        self.collection_id = _uuid_text(collection_id, field_name="notebook collection_id")
+        state["schema"] = SCHEMA
+        state["collections"][key] = {
+            "collection_id": self.collection_id,
+            "title": title,
+            "notebook_path": self.notebook_relative_path,
+            "created_at": _utc_now(),
+        }
+        _write_json(self._collection_state_path, state)
+        try:
+            self._collection_state_path.chmod(0o600)
+        except OSError:
+            pass
+
     def _resolve_owner(self, auth: Any) -> None:
         """Resolve the upload owner without ever substituting an email for a UUID."""
 
@@ -619,6 +703,8 @@ class NotebookProvenance:
             )
         if self.owner_id is None:  # Defensive: _resolve_owner() must set this.
             raise RuntimeError("The notebook upload owner has not been resolved")
+        if self.collection_id is None and self.collection_per_notebook:
+            self._resolve_notebook_collection()
         self._upload_destination = {
             "owner_type": self.owner_type,
             "owner_id": self.owner_id,
@@ -664,6 +750,7 @@ class NotebookProvenance:
             "owner_id": self.owner_id,
             "owner_resolution": self.owner_resolution,
             "collection_id": self.collection_id,
+            "collection_resolution": self.collection_resolution,
         }
         run_manifest = self.run_dir / "run-manifest.json"
         _write_json(run_manifest, self._run_metadata)
@@ -1065,11 +1152,16 @@ class NotebookProvenance:
         if callable(setter):
             setter(asset_id, record_type=record_type)
             return
+        self._console_client().set_record_type(asset_id, record_type)
+
+    def _console_client(self) -> Any:
+        """Console API client for the calls the SDK does not expose yet."""
+
         if self._console_api is None:
             from dataerai_console_api import DataeraiConsoleAPI
 
             self._console_api = DataeraiConsoleAPI()
-        self._console_api.set_record_type(asset_id, record_type)
+        return self._console_api
 
     def _link(
         self,

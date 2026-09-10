@@ -232,6 +232,34 @@ them and behaviour is unchanged.
 | `course` | the `COURSE` constant | Overlay `name`, `repository`, `instrument`, `slug`, `tag_prefix`, `record_prefix` and `project_name`. Partial overrides keep the rest. |
 | `tutorial_metadata` | derived from the lab layout | Overlay course-specific metadata. It is an overlay, not a replacement, because `_tags()` reads `['track']`. |
 | `require` | `True` | With `False`, a missing CLI/SDK/login prints how to enable capture and lets the notebook run un-instrumented instead of raising. Use it for public tutorials that must run without an account; keep the default anywhere a provenance gap matters. |
+| `collection_per_notebook` | `False` | Give each notebook its own collection instead of sharing one destination. |
+| `collection_title` | derived | Override the per-notebook collection's title. |
+
+### Per-notebook collections
+
+By default every record from every notebook lands in whatever
+`DATAERAI_COLLECTION_ID` names (or in no collection at all). With
+`collection_per_notebook=True` each notebook gets a collection of its own,
+titled `<record_prefix>: <notebook stem>`.
+
+Resolution is stable across runs, cheapest first:
+
+1. a local cache in `.dataerai/notebook-collections.json`, keyed by owner and
+   notebook path;
+2. an exact-title lookup under the same owner — so a fresh checkout, which has
+   no cache, finds the collection earlier runs created rather than making a
+   near-duplicate beside it;
+3. creation.
+
+The collection is owned by whoever owns the run. A `Collection` is owned by
+exactly one of a user or a project (the `collection_owner_xor` constraint) and
+`parent_id` is optional, so a user-owned parentless collection is a valid
+top-level grouping root — this needs no project and does not move where records
+are owned. An explicit `collection_id` always wins.
+
+`DataeraiConsoleAPI.create_collection()` was project-only, with `parent_id`
+required. It now accepts either owner and an optional parent, and the original
+`project_id=` signature still works unchanged. `find_collection()` is new.
 
 ```python
 dataerai = start_dataerai_notebook(

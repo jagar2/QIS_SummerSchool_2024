@@ -37,9 +37,9 @@ class FakeShell:
         self.registered = (function, magic_kind, magic_name)
 
 
-def _provenance(**kwargs) -> NotebookProvenance:
+def _provenance(notebook_path: Path = None, **kwargs) -> NotebookProvenance:
     kwargs.setdefault("shell", FakeShell())
-    provenance = NotebookProvenance(NOTEBOOK, **kwargs)
+    provenance = NotebookProvenance(notebook_path or NOTEBOOK, **kwargs)
     provenance.run_id = "TEST-RUN"
     return provenance
 
@@ -153,3 +153,141 @@ def test_finish_reports_and_no_ops_when_disabled(capsys):
     provenance.disabled_reason = "no login"
     assert provenance.finish() is None
     assert "provenance was off" in capsys.readouterr().err
+
+
+# ─── per-notebook collections ─────────────────────────────────────────────────
+
+
+OTHER_NOTEBOOK = NOTEBOOK.parent / "LabDay2_QubitReadout.ipynb"
+OWNER = "55555555-5555-4555-8555-555555555555"
+
+
+class FakeConsole:
+    """Records the calls the recorder makes instead of reaching the Console API."""
+
+    def __init__(self, existing: dict | None = None) -> None:
+        self.existing = existing
+        self.created: list[dict] = []
+        self.lookups: list[tuple[str, str]] = []
+
+    def find_collection(self, title, *, owner_id):
+        self.lookups.append((title, owner_id))
+        return self.existing
+
+    def create_collection(self, **kwargs):
+        self.created.append(kwargs)
+        return {"id": "44444444-4444-4444-8444-444444444444"}
+
+
+def _ready(console: FakeConsole, state_root: Path, notebook: Path = NOTEBOOK, **kwargs):
+    provenance = _provenance(notebook_path=notebook, collection_per_notebook=True, **kwargs)
+    provenance.owner_type = "user"
+    provenance.owner_id = OWNER
+    provenance._console_api = console
+    provenance.repo_root = state_root  # keep the state file out of the repo
+    return provenance
+
+
+def test_collection_is_off_by_default(tmp_path):
+    """Default behaviour is unchanged: no lookup, no creation, no collection."""
+    console = FakeConsole()
+    provenance = _provenance()
+    provenance.owner_type, provenance.owner_id = "user", OWNER
+    provenance._console_api = console
+    provenance.repo_root = tmp_path
+
+    assert provenance.collection_per_notebook is False
+    assert provenance.collection_id is None
+    assert console.lookups == [] and console.created == []
+
+
+def test_collection_is_created_per_notebook_under_the_run_owner(tmp_path):
+    console = FakeConsole()
+    provenance = _ready(console, tmp_path, run_type="measurement")
+    provenance._resolve_notebook_collection()
+
+    assert provenance.collection_resolution == "created"
+    created = console.created[0]
+    assert created["title"] == f"QIS notebook: {NOTEBOOK.stem}"
+    # A user-owned, parentless collection is a valid top-level grouping root.
+    assert created["owner_type"] == "user"
+    assert created["owner_id"] == OWNER
+    assert created.get("parent_id") is None
+    assert created["types"] == ["notebook-run", "measurement"]
+
+
+def test_each_notebook_gets_a_distinct_collection(tmp_path):
+    first, second = FakeConsole(), FakeConsole()
+    _ready(first, tmp_path / "a")._resolve_notebook_collection()
+    _ready(second, tmp_path / "b", notebook=OTHER_NOTEBOOK)._resolve_notebook_collection()
+    assert first.created[0]["title"] != second.created[0]["title"]
+
+
+def test_an_existing_collection_is_reused_not_duplicated(tmp_path):
+    """A fresh checkout has no cache; the title lookup must still find it."""
+    console = FakeConsole(existing={"id": "66666666-6666-4666-8666-666666666666"})
+    provenance = _ready(console, tmp_path)
+    provenance._resolve_notebook_collection()
+
+    assert provenance.collection_resolution == "reused_existing"
+    assert provenance.collection_id == "66666666-6666-4666-8666-666666666666"
+    assert console.created == []
+
+
+def test_the_second_run_reuses_the_cached_collection(tmp_path):
+    first = FakeConsole()
+    provenance = _ready(first, tmp_path)
+    provenance._resolve_notebook_collection()
+
+    second = FakeConsole()
+    again = _ready(second, tmp_path)
+    again._resolve_notebook_collection()
+
+    assert again.collection_resolution == "reused_cached"
+    assert again.collection_id == provenance.collection_id
+    assert second.lookups == [] and second.created == []
+
+
+def test_collection_title_can_be_set_explicitly(tmp_path):
+    console = FakeConsole()
+    provenance = _ready(console, tmp_path, collection_title="Bespoke name")
+    provenance._resolve_notebook_collection()
+    assert console.created[0]["title"] == "Bespoke name"
+
+
+def test_console_create_collection_keeps_the_project_signature():
+    """Existing callers pass project_id + parent_id; that must keep working."""
+    import dataerai_console_api as api
+
+    captured: dict = {}
+
+    class Recording(api.DataeraiConsoleAPI):
+        def __init__(self):  # skip credential loading
+            pass
+
+        def _request(self, method, path, *, payload=None, query=None):
+            captured.update({"method": method, "path": path, "payload": payload})
+            return {"id": "88888888-8888-4888-8888-888888888888"}
+
+    Recording().create_collection(
+        project_id="99999999-9999-4999-8999-999999999999",
+        parent_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        title="t",
+        description="d",
+        tags=[],
+    )
+    assert captured["payload"]["owner_type"] == "project"
+    assert captured["payload"]["owner_id"] == "99999999-9999-4999-8999-999999999999"
+    assert captured["payload"]["parent_id"] == "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    assert captured["payload"]["type"] == ["notebook-run", "simulation"]
+
+
+def test_console_create_collection_requires_an_owner():
+    import dataerai_console_api as api
+
+    class Bare(api.DataeraiConsoleAPI):
+        def __init__(self):
+            pass
+
+    with pytest.raises(ValueError):
+        Bare().create_collection(title="t", description="d", tags=[])
