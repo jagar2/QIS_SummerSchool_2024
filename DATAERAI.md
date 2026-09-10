@@ -219,6 +219,63 @@ next cell to create a disconnected history. Fix the login/network issue and
 rerun that cell. `warn` mode is available for fragile live experiments, but it
 can leave local-only records and should be used deliberately.
 
+## Reusing the recorder in another course
+
+`dataerai_notebook.py` is not specific to these labs. Four keyword arguments to
+`start_dataerai_notebook()` let another course use it without its records being
+tagged, titled, or typed as if they belonged to the summer school. Pass none of
+them and behaviour is unchanged.
+
+| Argument | Default | Purpose |
+| --- | --- | --- |
+| `run_type` | inferred from a `/simulation/` path segment | State `"simulation"` or `"measurement"` directly, for notebooks whose path does not encode it. |
+| `course` | the `COURSE` constant | Overlay `name`, `repository`, `instrument`, `slug`, `tag_prefix`, `record_prefix` and `project_name`. Partial overrides keep the rest. |
+| `tutorial_metadata` | derived from the lab layout | Overlay course-specific metadata. It is an overlay, not a replacement, because `_tags()` reads `['track']`. |
+| `require` | `True` | With `False`, a missing CLI/SDK/login prints how to enable capture and lets the notebook run un-instrumented instead of raising. Use it for public tutorials that must run without an account; keep the default anywhere a provenance gap matters. |
+| `collection_per_notebook` | `False` | Give each notebook its own collection instead of sharing one destination. |
+| `collection_title` | derived | Override the per-notebook collection's title. |
+
+### Per-notebook collections
+
+By default every record from every notebook lands in whatever
+`DATAERAI_COLLECTION_ID` names (or in no collection at all). With
+`collection_per_notebook=True` each notebook gets a collection of its own,
+titled `<record_prefix>: <notebook stem>`.
+
+Resolution is stable across runs, cheapest first:
+
+1. a local cache in `.dataerai/notebook-collections.json`, keyed by owner and
+   notebook path;
+2. an exact-title lookup under the same owner — so a fresh checkout, which has
+   no cache, finds the collection earlier runs created rather than making a
+   near-duplicate beside it;
+3. creation.
+
+The collection is owned by whoever owns the run. A `Collection` is owned by
+exactly one of a user or a project (the `collection_owner_xor` constraint) and
+`parent_id` is optional, so a user-owned parentless collection is a valid
+top-level grouping root — this needs no project and does not move where records
+are owned. An explicit `collection_id` always wins.
+
+`DataeraiConsoleAPI.create_collection()` was project-only, with `parent_id`
+required. It now accepts either owner and an optional parent, and the original
+`project_id=` signature still works unchanged. `find_collection()` is new.
+
+```python
+dataerai = start_dataerai_notebook(
+    NOTEBOOK,
+    run_type="simulation",
+    course={"name": "QICK emulator tutorial", "slug": "qick-emulator-tutorial",
+            "tag_prefix": "qick-emu", "record_prefix": "QICK emulator notebook",
+            "project_name": "QICK emulator tutorial notebook records",
+            "repository": "https://gitlab.com/jagar222/qick"},
+    require=False,
+)
+```
+
+The first consumer is the QICK emulator tutorial at
+[jagar222/qick @ `feature/dataerai-provenance`](https://gitlab.com/jagar222/qick/-/tree/feature/dataerai-provenance).
+
 ## Maintaining the notebooks
 
 After adding notebooks or cells, regenerate and validate the wrappers:

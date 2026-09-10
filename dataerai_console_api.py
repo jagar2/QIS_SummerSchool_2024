@@ -160,25 +160,56 @@ class DataeraiConsoleAPI:
     def create_collection(
         self,
         *,
-        project_id: str,
-        parent_id: str,
         title: str,
         description: str,
         tags: list[str],
+        owner_type: str = "project",
+        owner_id: str | None = None,
+        project_id: str | None = None,
+        parent_id: str | None = None,
+        types: list[str] | None = None,
     ) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            "/api/collections/",
-            payload={
-                "title": title,
-                "description": description,
-                "tags": tags,
-                "type": ["notebook-run", "simulation"],
-                "owner_type": "project",
-                "owner_id": project_id,
-                "parent_id": parent_id,
-            },
-        )
+        """Create a collection owned by a project or by a user.
+
+        ``project_id`` is the original project-only signature, kept so existing
+        callers do not change. A Collection is owned by exactly one of a user or
+        a project (the ``collection_owner_xor`` constraint), and ``parent_id`` is
+        optional -- a user-owned collection with no parent is a valid top-level
+        grouping root, which is what a per-notebook collection wants to be.
+        """
+
+        if project_id is not None:
+            owner_type, owner_id = "project", project_id
+        if not owner_id:
+            raise ValueError("create_collection requires owner_id (or project_id)")
+
+        payload: dict[str, Any] = {
+            "title": title,
+            "description": description,
+            "tags": tags,
+            "type": list(types) if types is not None else ["notebook-run", "simulation"],
+            "owner_type": owner_type,
+            "owner_id": owner_id,
+        }
+        if parent_id is not None:
+            payload["parent_id"] = parent_id
+        return self._request("POST", "/api/collections/", payload=payload)
+
+    def find_collection(self, title: str, *, owner_id: str) -> dict[str, Any] | None:
+        """Find an existing collection by exact title under one owner.
+
+        Keeps a per-notebook collection stable across runs: the second run must
+        land in the first run's collection, not create a near-duplicate beside it.
+        """
+
+        payload = self._request("GET", "/api/collections/", query={"q": title})
+        items = payload.get("results", []) if isinstance(payload, dict) else payload
+        exact = [
+            item
+            for item in (items or [])
+            if item.get("title") == title and str(item.get("owner_id")) == str(owner_id)
+        ]
+        return min(exact, key=lambda item: item.get("created_at", "")) if exact else None
 
     def set_record_type(self, asset_id: str, record_type: str) -> None:
         self._request(
